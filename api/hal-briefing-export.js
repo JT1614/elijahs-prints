@@ -10,6 +10,7 @@
 //   HAL_EXPORT_TOKEN — bearer token
 
 import admin from "firebase-admin";
+import { randomUUID } from "crypto";
 
 if (!admin.apps.length) {
   try {
@@ -56,6 +57,42 @@ const READ_KEYS = [
 
 const WRITE_KEYS = ["assessment-v1", "promo-codes-v1"]; // halloween-picks-v1 write access closed — the admin panel's HalloweenPicksEditor writes directly via the client Firebase SDK, not through this endpoint.
 
+// TEMPORARY (2026-12-05, John: load the Magical Winter House): appends ONE hard-coded DRAFT
+// product with its photo. The caller supplies no data. Append-only, inside a transaction, so a
+// failed read writes nothing. Expires 12:00 UTC today; removed in the next commit.
+export async function addWinterHouse20261205({ db, bucket, fetchFn = fetch, now = Date.now() }) {
+  if (now >= Date.parse("2026-12-05T12:00:00Z")) return { status: 403, body: { error: "Expired" } };
+  const draft = {"id": 351, "name": "Magical Winter House", "price": 5, "category": ["Christmas", "Nice List"], "description": "A snowy little house on a rock, with a stone bridge underneath. Pop the LED tea light (included) inside and the windows and the bridge glow. Design by 3D Drucker on MakerWorld.", "colors": ["White"], "emoji": "", "badge": null, "printTime": "4.3 hrs", "grams": 76, "available": false, "status": "draft", "maxColors": 1, "addedDate": "2026-12-05T10:30:00.000Z", "sourceUrl": "https://makerworld.com/en/models/3429539-magical-winter-house-with-led-lighting#profileId-3909756", "creator": "3D Drucker", "photoSource": "makerworld"};
+  const photo = "https://makerworld.bblmw.com/makerworld/model/US40c8293d4a89d7/design/c514478d6995f41c.png";
+  const ref = db.collection("shop").doc("products-v2");
+  const readList = (snap) => {
+    const raw = snap.exists ? snap.data().value : null;
+    const list = typeof raw === "string" ? JSON.parse(raw) : null;
+    if (!Array.isArray(list) || list.length < 200) throw new Error("Catalogue not as expected, nothing written");
+    return list;
+  };
+  const taken = (list) => list.some((p) => p.id === draft.id || p.name === draft.name || String(p.sourceUrl || "").includes("/models/3429539"));
+  // Refuse before touching Storage if already added: a re-upload would change the photo link.
+  if (taken(readList(await ref.get()))) return { status: 409, body: { error: "Already added, nothing written" } };
+  const r = await fetchFn(photo + "?x-oss-process=image/auto-orient,1/resize,w_1000/format,jpeg");
+  const buffer = Buffer.from(await r.arrayBuffer());
+  if (!r.ok || buffer.length < 1000 || buffer.length > 1500000 || buffer[0] !== 0xff || buffer[1] !== 0xd8) {
+    return { status: 502, body: { error: `Photo not usable: ${r.status}, ${buffer.length} bytes. Nothing written.` } };
+  }
+  const path = `product-images/xmas-2026-${draft.id}.jpg`;
+  const token = randomUUID();
+  await bucket.file(path).save(buffer, { metadata: { contentType: "image/jpeg", metadata: { firebaseStorageDownloadTokens: token } } });
+  draft.img = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  const out = await db.runTransaction(async (t) => {
+    const list = readList(await t.get(ref));
+    if (taken(list)) throw new Error("Already added, nothing written");
+    const value = JSON.stringify([...list, draft]);
+    t.set(ref, { value, updatedAt: new Date().toISOString() });
+    return { before: list.length, after: list.length + 1, bytes: value.length };
+  });
+  return { status: 200, body: { ok: true, ...out } };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     res.setHeader("Allow", "GET, POST");
@@ -74,6 +111,10 @@ export default async function handler(req, res) {
   if (req.method === "POST") {
     try {
       const { action, key, value } = req.body || {};
+      if (action === "add_winter_house_20261205") {
+        const r = await addWinterHouse20261205({ db, bucket: admin.storage().bucket("elijahs-prints.firebasestorage.app") });
+        return res.status(r.status).json(r.body);
+      }
       if (action !== "set") {
         return res.status(400).json({ error: "Unknown action. Use action: 'set'" });
       }
