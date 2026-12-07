@@ -9618,6 +9618,15 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+// Footer wording for each category, phrased the way people search. A new category not
+// listed here shows under its own name.
+const FOOTER_CATEGORY_NAMES = {
+  Christmas: "Christmas decorations", Halloween: "Halloween decorations", Easter: "Easter gifts",
+  Dragons: "Articulated dragons", Clickers: "Fidget clickers", "Fidgets & Toys": "Fidget toys",
+  "Key Rings": "Key rings", PS5: "PS5 accessories", PS4: "PS4 accessories", Xbox: "Xbox accessories",
+  "Game Room": "Game room accessories", "Bird Feeders": "Bird feeders", Planters: "Plant pots",
+};
+
 function ElijahsPrintsInner() {
   const [products, setProducts] = useState(null);
   const [activeCat, setActiveCat] = useState("All");
@@ -10173,6 +10182,16 @@ function ElijahsPrintsInner() {
   const handleSaveFilaments = async (f) => { FILAMENTS = f; ALL_COLORS = sortedFilamentKeys(f); setFilamentVer(v => v + 1); await saveFilaments(f); };
 const handleSaveCategories = async (cats) => { categories = cats; setCatVer(v => v + 1); await saveCategories(cats); };
 const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVer(v => v + 1); await saveCategoryMeta(meta); };
+
+  // Footer category link: show that range in full, just below the sticky bars.
+  const jumpToCategory = (cat) => {
+    setActiveCat(cat); setSearch(""); setGlowOnly(false);
+    setTimeout(() => {
+      const grid = document.querySelector(".ep-product-grid");
+      const bar = document.querySelector(".ep-cat-bar");
+      if (grid) window.scrollTo({ top: grid.getBoundingClientRect().top + window.scrollY - 64 - (bar?.offsetHeight || 0) - 12, behavior: "smooth" });
+    }, 80);
+  };
 
    
  const displayCategories = useMemo(() => ["All", ...sortCategoriesByMeta(categories.filter(c => !isCategoryHidden(c, categoryMeta, featureFlags) && !isSubCategory(c, categoryMeta)), categoryMeta)], [catVer, categoryMeta, featureFlags.halloweenEnabled, featureFlags.christmasEnabled]);
@@ -11086,8 +11105,20 @@ const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVe
           {/* Plain words for shoppers and search engines (approved by John 2026-12-07). Kept small, below everything else. */}
           <section style={{ maxWidth: 640, margin: "0 auto 20px", fontSize: 12, lineHeight: 1.7, color: S.dimmer }}>
             <h2 style={{ fontSize: 13, fontWeight: 700, fontFamily: S.fontHead, color: S.muted, margin: "0 0 8px" }}>3D printed gifts near Mold, Flintshire</h2>
-            <p style={{ margin: "0 0 8px" }}>Elijah's 3D Print World is run by Elijah, who is 11. The shop sells 3D printed gifts made in North Wales: articulated dragons, fidget toys, personalised name clickers, key rings, PS5 and Xbox controller stands, a bird feeder and things for the home, many in your choice of colours, including glow in the dark.</p>
+            <p style={{ margin: "0 0 8px" }}>Elijah's 3D Print World is run by Elijah, who is 11. The shop sells 3D printed gifts made in North Wales, including personalised name clickers, many in your choice of colours and some that glow in the dark.</p>
             {featureFlags.christmasEnabled && <p style={{ margin: "0 0 8px" }}>For Christmas there are 3D printed decorations, ornaments, tealight lanterns and stocking fillers.</p>}
+            {/* The live shop tabs, minus private ones, so the list keeps itself right. */}
+            <nav aria-label="Shop by category" style={{ margin: "0 0 8px" }}>
+              <strong style={{ color: S.muted }}>Shop: </strong>
+              {displayCategories
+                .filter(cat => cat !== "All" && (catCounts[cat] || 0) > 0 && !isCategoryLocked(cat, categoryMeta))
+                .map((cat, i) => (
+                  <span key={cat}>
+                    {i > 0 && " · "}
+                    <a href="#" onClick={e => { e.preventDefault(); jumpToCategory(cat); }} style={{ color: S.muted, textDecoration: "underline", display: "inline-block", padding: "3px 0" }}>{FOOTER_CATEGORY_NAMES[cat] || cat}</a>
+                  </span>
+                ))}
+            </nav>
             <p style={{ margin: "0 0 8px" }}>There's free drop-off in two villages near Mold. Anywhere else in the UK, orders go by Royal Mail Tracked 48 (£3.49, free when you spend £30 or more).</p>
             <p style={{ margin: 0 }}>Can't see what you're after? Send a request and Elijah will see if he can print it. Thank you for supporting a young business.</p>
           </section>
