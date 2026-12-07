@@ -18,8 +18,16 @@
 // callers sending an EP- order alert must name an order that really exists, so a
 // stranger can't make a convincing fake "New Order" email from orders@etprintworld.com
 // (an alert for an order that isn't in the order book is sent flagged UNVERIFIED).
+//
+// New-order alerts have ONE sender and ONE backup. The webhook sends. The shopper's
+// browser also asks for an alert when it comes back from Stripe, and it cannot tell
+// whether the webhook ran (database rules refuse shoppers any read of `orders`). Until
+// 2026-12-07 its copy was sent every time, so John and Elijah got two of everything.
+// The decision now sits here: wait for the webhook to record what it did, then send
+// only to the addresses it did not reach. Test: test/order-alert.test.mjs.
 
 import { orderNotifyRecipients, renderEmail, sendViaResend } from "../lib/email.js";
+import { alertOps } from "../lib/alert.js";
 
 // firebase-admin is loaded lazily — only the paths that need the order store pay its
 // cold-start cost. The webhook's order alert (trusted) never touches it, keeping that
@@ -53,6 +61,42 @@ const CUSTOMER_COOLDOWN_MS = 2 * 60 * 1000;
 const MAX_SENDS_PER_TYPE = 3;
 const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
+// How long the browser's backup waits for the webhook (which allows its own send 8 s and
+// then writes the result), and the limit on any one read: the database library can retry
+// for over a minute in an outage, which must not cost us the only alert. maxDuration for
+// this function is set in vercel.json. Exported only so the test can shorten it.
+export const _timing = { waitMs: 20000, pollMs: 2000, readMs: 3000 };
+
+function withTimeout(promise, ms) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("order read timed out")), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+// Reads the order. With `wait`, re-reads until the webhook has recorded an outcome
+// (`_emailSent` true or false) or time runs out. `order` is null if it never appeared or
+// couldn't be read.
+async function readOrder(ref, wait) {
+  const deadline = Date.now() + (wait ? _timing.waitMs : 0);
+  let order = null;
+  let readError = null;
+  for (;;) {
+    try {
+      const snap = await withTimeout(ref.get(), _timing.readMs);
+      if (snap.exists) order = snap.data() || {};
+      readError = null;
+    } catch (e) {
+      readError = e;
+    }
+    if (order && order._emailSent !== undefined) break;
+    if (Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, _timing.pollMs));
+  }
+  return { order, readError };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
@@ -70,6 +114,15 @@ export default async function handler(req, res) {
     if (!trusted) return res.status(403).json({ error: "Forbidden (test)" });
     if (!TEST_ALLOWED.has(String(testTo).trim().toLowerCase())) return res.status(400).json({ error: "testTo not allowed" });
   }
+
+  // The browser's backup is any EP- order alert that is neither the trusted caller nor
+  // says it is the webhook. (A stranger claiming to be the webhook gains nothing: they
+  // get an immediate send, still flagged UNVERIFIED if the order isn't real.)
+  const isBackup =
+    type === "order" && !trusted && req.body.sender !== "webhook" &&
+    String(templateParams.order_id || "").trim().startsWith("EP-");
+  // Set only for a backup alert on an order that is in the order book.
+  let backup = null; // { ref, order, reached: Set of addresses the webhook already told }
 
   // Order alerts: strict format checks (blocks blank/bot payloads that pass the token).
   if (type === "order") {
@@ -94,11 +147,23 @@ export default async function handler(req, res) {
       const db = await getDb();
       try {
         if (!db) throw new Error("order store unavailable");
-        const snap = await db.collection("orders").doc(order_id).get();
-        // Not blocked: in the rare case the webhook AND the client save both failed, this
-        // alert is the only sign a real payment happened. So it still goes — but
-        // flagged, which also makes a forged alert harmless.
-        if (!snap.exists) {
+        const ref = db.collection("orders").doc(order_id);
+        const { order, readError } = await readOrder(ref, isBackup);
+        if (order) {
+          if (isBackup) {
+            let reached = [];
+            if (order._emailSent === true) {
+              reached = (order._emailResults || []).filter((r) => r.ok).map((r) => r.to);
+              // Sent, but no per-address record: treat everyone as told.
+              if (reached.length === 0) reached = orderNotifyRecipients();
+            }
+            backup = { ref, order, reached: new Set(reached) };
+          }
+        } else {
+          if (readError) throw readError;
+          // Not blocked: in the rare case the webhook AND the client save both failed, this
+          // alert is the only sign a real payment happened. So it still goes — but
+          // flagged, which also makes a forged alert harmless.
           console.warn("[send-email] UNVERIFIED order alert — not in order book:", order_id);
           templateParams.unverified = true;
         }
@@ -162,10 +227,39 @@ export default async function handler(req, res) {
   let recipients;
   if (isTest) recipients = [String(testTo).trim().toLowerCase()];
   else if (CUSTOMER_TYPES.has(type)) recipients = [String(storedOrder.customer.email).trim().toLowerCase()];
-  else recipients = orderNotifyRecipients();
-  if (recipients.length === 0) return res.status(400).json({ error: "No recipient" });
+  else recipients = orderNotifyRecipients().filter((to) => !backup?.reached.has(to));
 
   const transport = "resend";
+
+  // Recorded on the order so the NEXT real order can be checked from the data: the old
+  // second send left no trace, which is why it was twice ruled out by mistake. Single
+  // fields via update(), never a whole-document write.
+  const recordBackup = async (results) => {
+    if (!backup) return;
+    const sentTo = results.filter((r) => r.ok).map((r) => r.to);
+    const now = new Date().toISOString();
+    const perAddress = new Map((backup.order._emailResults || []).map((r) => [r.to, r]));
+    results.forEach((r) => perAddress.set(r.to, r));
+    try {
+      await backup.ref.update({
+        _browserAlert: { at: now, sentTo },
+        ...(results.length ? { _emailResults: [...perAddress.values()] } : {}),
+        // The backup did the telling: stop a Stripe redelivery from telling them again.
+        ...(sentTo.length && backup.order._emailSent !== true ? { _emailSent: true, _emailSentAt: now } : {}),
+      });
+    } catch (e) {
+      console.error("[send-email] could not record backup alert:", e);
+    }
+  };
+
+  if (recipients.length === 0) {
+    if (backup?.reached.size) {
+      await recordBackup([]);
+      return res.status(200).json({ success: true, skipped: "already-sent", transport, recipients: [] });
+    }
+    return res.status(400).json({ error: "No recipient" });
+  }
+
   const rendered = renderEmail(type, CUSTOMER_TYPES.has(type) ? storedOrder : templateParams);
   const subject = isTest ? `[TEST] ${rendered.subject}` : rendered.subject;
   // In parallel: each send is capped at 4 s, so the whole hop stays inside the
@@ -180,6 +274,16 @@ export default async function handler(req, res) {
   );
 
   const failed = results.filter((r) => !r.ok);
+  await recordBackup(results);
+  // The backup has nobody behind it, so a miss goes to John's phone, not just a log.
+  if (isBackup && !isTest && failed.length) {
+    await alertOps(
+      "ET Print World: order email FAILED",
+      `Backup alert for ${templateParams.order_id} did not reach ${failed.map((r) => r.to).join(", ")}.\n` +
+        `Check the admin order book and resend.com/emails.`,
+      failed.length === results.length ? "urgent" : "high"
+    );
+  }
 
   if (failed.length === results.length) {
     // Nothing went out: give the slot back so John's retry isn't blocked by a send that

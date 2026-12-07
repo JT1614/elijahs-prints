@@ -113,13 +113,10 @@ async function sendEmailNotification(order) {
           .filter(Boolean)
           .join(", ");
 
-    // Prefer the stable public production domain over VERCEL_URL. VERCEL_URL is the
-    // PER-DEPLOYMENT hostname, which Deployment Protection can 401 — and a 401 here
-    // used to be invisible because nothing checked the response (fixed below).
-    // www is verified reachable; the apex only 307-redirects to it, so use www direct.
-    const origin = process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : "https://www.etprintworld.com";
+    // Always www, never an env var: the apex 307-redirects to www, and fetch DROPS the
+    // Authorization header across that redirect, so this call would arrive looking like
+    // an anonymous browser. (VERCEL_URL is no good either: Deployment Protection 401s it.)
+    const origin = "https://www.etprintworld.com";
 
     // ONE HTTP call carrying the whole recipient list; /api/send-email fans it out to
     // one message per address inside that single invocation and returns a per-address
@@ -142,6 +139,9 @@ async function sendEmailNotification(order) {
       },
       body: JSON.stringify({
         type: "order",
+        // Says "I am the sender, not the browser's backup": never make me wait for
+        // myself, even if the header above gets lost on the way.
+        sender: "webhook",
         _tok: "ep_email_2026_s3cure",
         templateParams: {
           to_email: recipients.join(","),
