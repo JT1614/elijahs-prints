@@ -60,6 +60,9 @@ const TEST_ALLOWED = new Set(["johnianthompson78@outlook.com"]);
 const CUSTOMER_COOLDOWN_MS = 2 * 60 * 1000;
 const MAX_SENDS_PER_TYPE = 3;
 const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+// The shape of a real order id. Anything else is never waited on and never put in a
+// phone alarm, because the id arrives from a public caller.
+const ORDER_ID_RE = /^EP-[A-Z0-9-]{2,40}$/i;
 
 // How long the browser's backup waits for the webhook (which allows its own send 8 s and
 // then writes the result), and the limit on any one read: the database library can retry
@@ -148,7 +151,7 @@ export default async function handler(req, res) {
       try {
         if (!db) throw new Error("order store unavailable");
         const ref = db.collection("orders").doc(order_id);
-        const { order, readError } = await readOrder(ref, isBackup);
+        const { order, readError } = await readOrder(ref, isBackup && ORDER_ID_RE.test(order_id));
         if (order) {
           if (isBackup) {
             let reached = [];
@@ -232,20 +235,18 @@ export default async function handler(req, res) {
   const transport = "resend";
 
   // Recorded on the order so the NEXT real order can be checked from the data: the old
-  // second send left no trace, which is why it was twice ruled out by mistake. Single
-  // fields via update(), never a whole-document write.
+  // second send left no trace, which is why it was twice ruled out by mistake. Its own
+  // field, written with update(): this public path never touches the `_email*` fields
+  // that tell the webhook whether it still needs to send.
   const recordBackup = async (results) => {
     if (!backup) return;
-    const sentTo = results.filter((r) => r.ok).map((r) => r.to);
-    const now = new Date().toISOString();
-    const perAddress = new Map((backup.order._emailResults || []).map((r) => [r.to, r]));
-    results.forEach((r) => perAddress.set(r.to, r));
     try {
       await backup.ref.update({
-        _browserAlert: { at: now, sentTo },
-        ...(results.length ? { _emailResults: [...perAddress.values()] } : {}),
-        // The backup did the telling: stop a Stripe redelivery from telling them again.
-        ...(sentTo.length && backup.order._emailSent !== true ? { _emailSent: true, _emailSentAt: now } : {}),
+        _browserAlert: {
+          at: new Date().toISOString(),
+          sentTo: results.filter((r) => r.ok).map((r) => r.to),
+          failed: results.filter((r) => !r.ok).map((r) => r.to),
+        },
       });
     } catch (e) {
       console.error("[send-email] could not record backup alert:", e);
@@ -276,10 +277,11 @@ export default async function handler(req, res) {
   const failed = results.filter((r) => !r.ok);
   await recordBackup(results);
   // The backup has nobody behind it, so a miss goes to John's phone, not just a log.
-  if (isBackup && !isTest && failed.length) {
+  const alarmId = String(templateParams.order_id || "").trim();
+  if (isBackup && !isTest && failed.length && ORDER_ID_RE.test(alarmId)) {
     await alertOps(
       "ET Print World: order email FAILED",
-      `Backup alert for ${templateParams.order_id} did not reach ${failed.map((r) => r.to).join(", ")}.\n` +
+      `Backup alert for ${alarmId} did not reach ${failed.map((r) => r.to).join(", ")}.\n` +
         `Check the admin order book and resend.com/emails.`,
       failed.length === results.length ? "urgent" : "high"
     );

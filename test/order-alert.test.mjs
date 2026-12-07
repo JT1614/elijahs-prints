@@ -225,12 +225,22 @@ test("order store down: alert still arrives, flagged UNVERIFIED", async () => {
   assert.ok(sent.every((s) => s.subject.startsWith("⚠️ UNVERIFIED")));
 });
 
-test("order saved but webhook died before sending: backup sends, a Stripe retry does not repeat it", async () => {
+test("order saved but webhook died before sending: backup sends, without claiming the webhook's record", async () => {
   reset();
   store.set("orders/EP-T8", { id: "EP-T8", status: { paid: true }, total: 8 });
   await browserReturns("EP-T8");
-  await stripeDelivers("EP-T8");
   assert.deepEqual(copies(), ONE_EACH);
+  // A public caller must never be able to tell the webhook "already sent".
+  assert.equal(store.get("orders/EP-T8")._emailSent, undefined);
+});
+
+test("junk order ids are not waited on and never reach the phone alarm", async () => {
+  reset();
+  mailFailFor = new Set(["elijah@example.test"]);
+  const started = Date.now();
+  await browserReturns("EP-<click here> now");
+  assert.ok(Date.now() - started < 200);
+  assert.equal(alarms, 0);
 });
 
 test("the backup leaves the order itself untouched", async () => {
@@ -274,8 +284,9 @@ test("if the backup misses a mailbox, the phone alarm fires and the record says 
   mailFailFor = new Set(["elijah@example.test"]);
   await browserReturns("EP-T14");
   assert.equal(alarms, 1);
-  const reached = store.get("orders/EP-T14")._emailResults.filter((r) => r.ok).map((r) => r.to);
-  assert.deepEqual(reached, ["dad@example.test"]);
+  const record = store.get("orders/EP-T14")._browserAlert;
+  assert.deepEqual(record.sentTo, ["dad@example.test"]);
+  assert.deepEqual(record.failed, ["elijah@example.test"]);
 });
 
 test("stock orders have one sender and still send", async () => {
