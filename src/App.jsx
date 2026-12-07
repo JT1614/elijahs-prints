@@ -3611,6 +3611,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
   const [hrsPerDay, setHrsPerDay] = useState(12);
   const [salesModal, setSalesModal] = useState(null); // null | { id?, date, amount, channel, event, note } — add or edit
   const [salesExpanded, setSalesExpanded] = useState(false);
+  const [monthsExpanded, setMonthsExpanded] = useState(false);
 
   // Load Elijah's photo and order queue from Firebase on mount
   useEffect(() => {
@@ -4064,22 +4065,22 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
         ))}
       </div>
 
-      {/* Elijah's £1,000 Milestone Tracker */}
+      {/* Elijah's £2,500 Milestone Tracker */}
       {(() => {
         const rev = stats.revenue;
-        const target = 1000;
+        const target = 2500;
         const pct = Math.min((rev / target) * 100, 100);
         const milestones = [
-          { amt: 100, label: "First Century!", emoji: "💯" },
-          { amt: 200, label: "Double Century!", emoji: "🔥" },
-          { amt: 300, label: "Hat Trick Hundred", emoji: "🎩" },
-          { amt: 400, label: "Halfway to Half!", emoji: "⚡" },
-          { amt: 500, label: "HALF WAY!", emoji: "🎯" },
-          { amt: 600, label: "Past the Peak", emoji: "🏔️" },
-          { amt: 700, label: "Lucky Seven", emoji: "🍀" },
-          { amt: 800, label: "The Final Push", emoji: "💪" },
-          { amt: 900, label: "SO CLOSE!", emoji: "😱" },
-          { amt: 1000, label: "LEGEND STATUS!", emoji: "👑" },
+          { amt: 250, label: "Off the Mark!", emoji: "💯" },
+          { amt: 500, label: "Five Hundred!", emoji: "🔥" },
+          { amt: 750, label: "Hat Trick", emoji: "🎩" },
+          { amt: 1000, label: "The First Grand!", emoji: "🎯" },
+          { amt: 1250, label: "HALF WAY!", emoji: "⚡" },
+          { amt: 1500, label: "Past the Peak", emoji: "🏔️" },
+          { amt: 1750, label: "Lucky Seven", emoji: "🍀" },
+          { amt: 2000, label: "Two Grand!", emoji: "💪" },
+          { amt: 2250, label: "SO CLOSE!", emoji: "😱" },
+          { amt: 2500, label: "LEGEND STATUS!", emoji: "👑" },
         ];
         const next = milestones.find(m => m.amt > rev);
         const achieved = milestones.filter(m => m.amt <= rev);
@@ -4089,7 +4090,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ fontSize: 18 }}>{rev >= target ? "👑" : "🚀"}</span>
-                <span style={{ fontSize: 13, fontWeight: 700, color: S.text, fontFamily: S.fontHead }}>Elijah's £1,000 Goal</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: S.text, fontFamily: S.fontHead }}>Elijah's £2,500 Goal</span>
               </div>
               <span style={{ fontSize: 22, fontWeight: 800, color: S.teal, fontFamily: S.fontMono }}>£{rev.toFixed(2)}</span>
             </div>
@@ -4107,7 +4108,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
               </div>
               {pct <= 12 && <span style={{ position: "absolute", left: `${Math.max(pct, 1.5) + 2}%`, top: "50%", transform: "translateY(-50%)", fontSize: 11, fontWeight: 800, color: S.teal, fontFamily: S.fontMono }}>{pct.toFixed(0)}%</span>}
               {/* Milestone markers */}
-              {[250, 500, 750].map(v => (
+              {[500, 1000, 1500, 2000].map(v => (
                 <div key={v} style={{ position: "absolute", left: `${(v / target) * 100}%`, top: 0, bottom: 0, width: 1, backgroundColor: "rgba(255,255,255,0.12)" }} />
               ))}
             </div>
@@ -4174,7 +4175,8 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
           monthMap[ym] = monthMap[ym] || {};
           monthMap[ym][ch] = (monthMap[ym][ch] || 0) + (Number(s.amount) || 0);
         });
-        const monthKeys = Object.keys(monthMap).sort().reverse().slice(0, 6);
+        const allMonthKeys = Object.keys(monthMap).sort().reverse();
+        const monthKeys = monthsExpanded ? allMonthKeys : allMonthKeys.slice(0, 6);
         const monthLabel = (ym) => {
           const [y, m] = ym.split("-");
           return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
@@ -4220,7 +4222,14 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
             {/* Monthly breakdown table */}
             {monthKeys.length > 0 && (
               <div style={{ marginBottom: 14, overflowX: "auto" }}>
-                <div style={{ fontSize: 11, color: S.dimmer, fontFamily: S.fontHead, fontWeight: 600, marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.5px" }}>Monthly breakdown</div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, color: S.dimmer, fontFamily: S.fontHead, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px" }}>Monthly breakdown</span>
+                  {allMonthKeys.length > 6 && (
+                    <button onClick={() => setMonthsExpanded(!monthsExpanded)} style={{ fontSize: 11, color: S.teal, background: "transparent", border: "none", cursor: "pointer", fontWeight: 600, fontFamily: S.fontHead }}>
+                      {monthsExpanded ? "Show less ▲" : `More ▼`}
+                    </button>
+                  )}
+                </div>
                 <table style={{ width: "100%", fontSize: 12, fontFamily: S.fontMono, borderCollapse: "collapse" }}>
                   <thead>
                     <tr style={{ borderBottom: `1px solid ${S.border}` }}>
@@ -10044,7 +10053,10 @@ function ElijahsPrintsInner() {
             }
           }
 
-          // Fallback: create order client-side if webhook hasn't fired yet
+          // Fallback: create order client-side if webhook hasn't fired yet.
+          // For a real shopper this ALWAYS runs: database rules refuse them any read of
+          // `orders`, so the check above cannot succeed. /api/send-email therefore decides
+          // whether the alert below is needed (it waits for the webhook first).
           if (!webhookHandled) {
             const order = {
               id: orderId,
