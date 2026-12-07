@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { pickStickerProducts } from "./stickerPicks.js";
 
 /* ═══════════════════════════════════════════════
    CONSTANTS
@@ -2550,6 +2551,18 @@ function customerColours(product) {
   return (product?.colors || []).filter(c => !FILAMENTS[c]?.paused);
 }
 
+// Can a shopper buy this today? Same tests as the shop grid (live, no private or switched-off
+// category, a colour to pick). Used so the shipping stickers never advertise anything else.
+function isOnShopNow(product, categoryMeta, featureFlags) {
+  const cats = getProductCategories(product);
+  const colours = product.colors || [];
+  if (product.available === false) return false;
+  if (cats.some(c => isCategoryLocked(c, categoryMeta))) return false;
+  if (isProductHidden(cats, categoryMeta, featureFlags)) return false;
+  if (!colours.length) return true;
+  return customerColours(product).some(c => featureFlags.glowEnabled || getFilamentTier(FILAMENTS[c]) !== "glow");
+}
+
 function ProductCard({ product, onAddToCart, cartAnimation }) {
   // personalizable (added 2026-09-15 for the Personalised Name Clicker, product 295):
   // customer types free text, then colours it per-letter or as one colour — a
@@ -3605,7 +3618,7 @@ function ProductEditor({ product, onSave, onAutoSave, onDelete, onCancel, isNew,
 /* ═══════════════════════════════════════════════
    ORDER BOOK
    ═══════════════════════════════════════════════ */
-function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMeta, stockOrders = [], onSaveStockOrders, stockTargets = [], onSaveStockTargets, offlineSales = [], onSaveOfflineSales }) {
+function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMeta, featureFlags = {}, stockOrders = [], onSaveStockOrders, stockTargets = [], onSaveStockTargets, offlineSales = [], onSaveOfflineSales }) {
   const [elijahPhoto, setElijahPhoto] = useState(null);
   const [orderQueue, setOrderQueue] = useState([]);
   const [hrsPerDay, setHrsPerDay] = useState(12);
@@ -3833,46 +3846,21 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
 
   /* ── Label printing for Avery J8165 (2×4, 99.1mm × 67.7mm) ── */
   const printLabels = (order, isTest = false) => {
-    const availProducts = (products || []).filter(p => p.available !== false);
-    const orderItemIds = order.items.filter(i => !i.isTip).map(i => i.id);
-    
     // Look up categories from products list (order items don't carry category)
     const orderCategories = order.items.filter(i => !i.isTip).flatMap(i => {
       const prod = (products || []).find(p => p.id === i.id);
       return prod ? getProductCategories(prod) : (i.category ? [].concat(i.category) : []);
     }).filter(Boolean);
-    const mainCategory = orderCategories[0] || "";
-    
+
     // Determine audience from order categories using categoryMeta
     const orderAudiences = orderCategories.map(c => (categoryMeta[c] || {}).audience).filter(Boolean);
     const orderAudience = orderAudiences[0] || null; // kids or adult
-    
-    // Filter available products by same audience for recommendations
-    const audienceProducts = orderAudience
-      ? availProducts.filter(p => getProductCategories(p).some(c => (categoryMeta[c] || {}).audience === orderAudience))
-      : availProducts;
 
-    // Build deduplicated recommendation list
-    const used = new Set(orderItemIds);
-    const pickProduct = (candidates) => {
-      const available = candidates.filter(p => !used.has(p.id));
-      if (available.length === 0) return null;
-      const pick = available[Math.floor(Math.random() * available.length)];
-      used.add(pick.id);
-      return pick;
-    };
-
-    // Label 4: Same category (within audience)
-    const rangeProduct = pickProduct(audienceProducts.filter(p => productInCategory(p, mainCategory)));
-    // Label 5: Most popular (within audience, badged first, then any)
-    const badged = audienceProducts.filter(p => p.badge === "Best Seller" || p.badge === "Popular");
-    const popularProduct = pickProduct(badged.length > 0 ? badged : audienceProducts);
-    // Label 6: Newest (within audience, highest ID)
-    const newestSorted = [...audienceProducts].sort((a, b) => b.id - a.id);
-    const newProduct1 = pickProduct(newestSorted);
-    // Label 7: Premium product (within audience, premiumOverride set); falls back to second newest
-    const premiumCandidates = audienceProducts.filter(p => p.premiumOverride);
-    const newProduct2 = pickProduct(premiumCandidates.length > 0 ? premiumCandidates : newestSorted);
+    // Stickers 4-7: only things on the shop today, the season's range when one is on.
+    const picks = pickStickerProducts({
+      onShop: (products || []).filter(p => isOnShopNow(p, categoryMeta, featureFlags)),
+      order, orders, categoryMeta, featureFlags,
+    });
 
     // Address
     const addr = isPickupShipping(order.shipping)
@@ -3893,7 +3881,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
     const isKidsOrder = orderAudience === "kids";
     const dragonAccent = isKidsOrder ? "dragon-accent" : "";
     const productLabel = (product, heading) => {
-      const displayHeading = isKidsOrder ? `🐉 ${heading}` : heading;
+      const displayHeading = isKidsOrder && !picks.season ? `🐉 ${heading}` : heading;
       if (!product) return `<div class="label"><div class="label-inner product-label ${dragonAccent}"><div class="accent-bar"></div><div class="heading">${displayHeading}</div><div class="sub" style="margin:auto;text-align:center;">More coming soon!</div><div class="url">etprintworld.com</div></div></div>`;
       const imgHtml = product.img ? `<img src="${esc(product.img)}" class="prod-img" />` : `<div class="prod-placeholder">📷</div>`;
       return `<div class="label"><div class="label-inner product-label ${dragonAccent}">
@@ -3934,8 +3922,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
   .thankyou-label .emoji { font-size: 20pt; margin-bottom: 2mm; }
   .thankyou-label .msg { font-family: 'Space Grotesk', sans-serif; font-size: 12pt; font-weight: 800; color: #ffffff; margin-bottom: 2mm; }
   .thankyou-label .submsg { font-size: 8.5pt; color: #ffffff; font-style: italic; line-height: 1.5; max-width: 72mm; }
-  .thankyou-label .banned-tagline { font-size: 8pt; color: #ffffff; line-height: 1.4; margin-top: 2mm; max-width: 72mm; }
-  .thankyou-label .banned-tagline b { color: #00c9a7; font-weight: 800; text-transform: uppercase; }
+  .thankyou-label .ask { font-size: 8pt; color: #00c9a7; font-weight: 700; line-height: 1.4; margin-top: 2.5mm; max-width: 72mm; }
   .thankyou-label .url { color: #00c9a7; background: rgba(255,255,255,0.92); padding: 0.3mm 2mm; border-radius: 1mm; display: inline-block; }
 
   /* Label 3: Order details */
@@ -3985,9 +3972,9 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
   <div class="label"><div class="label-inner thankyou-label">
     <div class="emoji">${isKidsOrder ? "🐉" : "🧡"}</div>
     <div class="msg">${isKidsOrder ? "Thanks for your order, legend!" : "Thanks for your order!"}</div>
-    <div class="submsg">I got <b style="color:#00c9a7;font-weight:800;text-transform:uppercase;background:rgba(255,255,255,0.92);padding:0.3mm 1.5mm;border-radius:1mm;">BANNED</b> from selling 3D prints at school,<br/>so I built this website instead!</div>
-    <div class="url" style="margin-top: 2mm;">etprintworld.com</div>
-    <div class="banned-tagline">Every product is 3D printed by Elijah, age 11, on his Bambu Lab P1S right here in Wales.</div>
+    <div class="submsg">I'm Elijah, I'm 11, and this is my shop.<br/>Your order was 3D printed here in Wales.</div>
+    <div class="ask">Want something you can't see? Send me a request.</div>
+    <div class="url" style="margin-top: 2.5mm;">etprintworld.com</div>
   </div></div>
 
   <!-- Label 3: Order Details -->
@@ -3999,17 +3986,8 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
     <div class="total">Total: £${order.total.toFixed(2)}</div>
   </div></div>
 
-  <!-- Label 4: You might also like (same category) -->
-  ${productLabel(rangeProduct, "YOU MIGHT ALSO LIKE")}
-
-  <!-- Label 5: Most Popular -->
-  ${productLabel(popularProduct, "⭐ OUR MOST POPULAR")}
-
-  <!-- Label 6: Just Arrived -->
-  ${productLabel(newProduct1, "🆕 JUST ARRIVED")}
-
-  <!-- Label 7: Premium Pick -->
-  ${productLabel(newProduct2, "✨ PREMIUM PICK")}
+  <!-- Labels 4-7: extra, favourite, just arrived, premium (see stickerPicks.js) -->
+  ${picks.stickers.map(s => productLabel(s.product, s.heading)).join("")}
 
   <!-- Label 8: Elijah / Brand (full-bleed photo) -->
   <div class="label"><div class="label-inner elijah-label">
@@ -6550,7 +6528,6 @@ function AdminPanel({ products, onSave, onLogout, orders, onUpdateOrders, onSave
   const [stockOrders, setStockOrders] = useState([]);
   const [offlineSales, setOfflineSales] = useState([]);
   const [stockEvents, setStockEvents] = useState([]);
-  const [dataImportDone, setDataImportDone] = useState(false);
   const [requests, setRequests] = useState([]);
   const [requestStatusFilter, setRequestStatusFilter] = useState("all");
 
@@ -6590,64 +6567,6 @@ function AdminPanel({ products, onSave, onLogout, orders, onUpdateOrders, onSave
     loadStockEvents().then(e => setStockEvents(e)).catch(() => {});
     loadRequests().then(r => setRequests(r)).catch(() => {});
   }, []);
-
-  /* ── One-time data import: £120 Car Boot + £100 offline sales + CB1 per-product sold data
-     Runs once per Firebase (guarded by flag key "et-data-import-2026-04-23-v1"). Safe to deploy. ── */
-  useEffect(() => {
-    if (stockLoading || dataImportDone) return;
-    (async () => {
-      try {
-        const flag = await storageGet("et-data-import-2026-04-23-v1");
-        if (flag) { setDataImportDone(true); return; }
-
-        // Seed offline sales
-        const nowIso = new Date().toISOString();
-        const seedSales = [
-          {
-            id: "os-cb1-2026-04-19",
-            date: "2026-04-19",
-            amount: 120,
-            channel: "Carboot",
-            event: "car-boot-1",
-            note: "Chirk Car Boot #1 — 39 items sold (37 catalogued + 2 off-catalogue fidgets).",
-            createdAt: nowIso,
-          },
-          {
-            id: "os-afterschool-2026-04-23",
-            date: "2026-04-23",
-            amount: 100,
-            channel: "Offline",
-            event: "",
-            note: "After-school & word-of-mouth sales, week of 20–23 April. Elijah held full car-boot prices (demand was high).",
-            createdAt: nowIso,
-          },
-        ];
-        await saveOfflineSales(seedSales);
-        setOfflineSales(seedSales);
-
-        // Apply CB1 sold data to matching stockTargets rows
-        let touched = false;
-        const updatedTargets = stockTargets.map(t => {
-          const sales = CB1_SALES_DATA[t.id];
-          if (sales && t.event === "car-boot-1") {
-            touched = true;
-            return { ...t, soldQty: sales.soldQty, soldPrice: sales.soldPrice, soldRevenue: sales.soldRevenue };
-          }
-          return t;
-        });
-        if (touched) {
-          await saveStockTargets(updatedTargets);
-          setStockTargets(updatedTargets);
-        }
-
-        await storageSet("et-data-import-2026-04-23-v1", "true");
-        setDataImportDone(true);
-        console.log("✅ ET data import 2026-04-23 complete: £120 Carboot + £100 Offline + CB1 per-product sold data seeded");
-      } catch (e) {
-        console.error("ET data import failed:", e);
-      }
-    })();
-  }, [stockLoading, dataImportDone, stockTargets]);
 
   /* ── Auto-save pricing config when overrides or band layers change ── */
   const pricingConfigRef = useRef({ overrides: {}, bandLayers: {} });
@@ -7243,7 +7162,7 @@ function AdminPanel({ products, onSave, onLogout, orders, onUpdateOrders, onSave
 
       {/* Orders tab */}
       {adminTab === "orders" && (
-        <OrderBook orders={orders} onUpdateOrder={onUpdateOrders} products={products} onEditProduct={(product) => setEditing(product)} categoryMeta={categoryMeta} stockOrders={stockOrders} onSaveStockOrders={handleSaveStockOrders} stockTargets={stockTargets} onSaveStockTargets={handleSaveStockTargets} offlineSales={offlineSales} onSaveOfflineSales={handleSaveOfflineSales} />
+        <OrderBook orders={orders} onUpdateOrder={onUpdateOrders} products={products} onEditProduct={(product) => setEditing(product)} categoryMeta={categoryMeta} featureFlags={featureFlags} stockOrders={stockOrders} onSaveStockOrders={handleSaveStockOrders} stockTargets={stockTargets} onSaveStockTargets={handleSaveStockTargets} offlineSales={offlineSales} onSaveOfflineSales={handleSaveOfflineSales} />
       )}
 
       {/* Products tab */}
@@ -11162,6 +11081,14 @@ const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVe
         </div>
 
         <footer style={{ borderTop: `1px solid rgba(255,255,255,0.05)`, padding: "28px 24px", textAlign: "center" }}>
+          {/* Plain words for shoppers and search engines (approved by John 2026-12-07). Kept small, below everything else. */}
+          <section style={{ maxWidth: 640, margin: "0 auto 20px", fontSize: 12, lineHeight: 1.7, color: S.dimmer }}>
+            <h2 style={{ fontSize: 13, fontWeight: 700, fontFamily: S.fontHead, color: S.muted, margin: "0 0 8px" }}>3D printed gifts near Mold, Flintshire</h2>
+            <p style={{ margin: "0 0 8px" }}>Elijah's 3D Print World is run by Elijah, who is 11. The shop sells 3D printed gifts made in North Wales: articulated dragons, fidget toys, personalised name clickers, key rings, PS5 and Xbox controller stands, a bird feeder and things for the home, many in your choice of colours, including glow in the dark.</p>
+            {featureFlags.christmasEnabled && <p style={{ margin: "0 0 8px" }}>For Christmas there are 3D printed decorations, ornaments, tealight lanterns and stocking fillers.</p>}
+            <p style={{ margin: "0 0 8px" }}>There's free drop-off in two villages near Mold. Anywhere else in the UK, orders go by Royal Mail Tracked 48 (£3.49, free when you spend £30 or more).</p>
+            <p style={{ margin: 0 }}>Can't see what you're after? Send a request and Elijah will see if he can print it. Thank you for supporting a young business.</p>
+          </section>
           <div style={{ fontSize: 13, color: S.dimmer }}><span style={{ color: S.teal, fontWeight: 700, fontFamily: S.fontHead }}>Elijah's 3D Print World</span> · Bambu Lab P1S Combo · Flintshire, Wales<br /><span style={{ fontSize: 11, marginTop: 8, display: "inline-block" }}>© 2026</span></div>
         </footer>
       </>)}
