@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { pickStickerProducts } from "./stickerPicks.js";
+import { scheduleQueue } from "./printSchedule.js";
 
 /* ═══════════════════════════════════════════════
    CONSTANTS
@@ -3622,6 +3623,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
   const [elijahPhoto, setElijahPhoto] = useState(null);
   const [orderQueue, setOrderQueue] = useState([]);
   const [hrsPerDay, setHrsPerDay] = useState(12);
+  const [printers, setPrinters] = useState(2); // 1 when one machine is out of action
   const [salesModal, setSalesModal] = useState(null); // null | { id?, date, amount, channel, event, note } — add or edit
   const [salesExpanded, setSalesExpanded] = useState(false);
   const [monthsExpanded, setMonthsExpanded] = useState(false);
@@ -3631,6 +3633,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
     storageGet("elijah-photo").then(p => { if (p) setElijahPhoto(p); });
     loadOrderQueue().then(q => { if (q && q.length) setOrderQueue(q); });
     storageGet("order-queue-hrsperday").then(h => { if (h) setHrsPerDay(parseFloat(h) || 12); });
+    storageGet("order-queue-printers").then(n => { if (n === "1" || n === "2") setPrinters(Number(n)); });
   }, []);
 
   const handlePhotoUpload = async (e) => {
@@ -3680,44 +3683,32 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
   const isDone = (o) => o._type === "customer" ? o.status.despatched : (o.status === "complete" || o.status === "closed");
   const isProduced = (o) => o._type === "customer" ? o.status.produced : false;
 
-  // Get print hours for an order (customer or stock)
-  const getOrderPrintHrs = (order) => {
-    if (order._type === "stock") return order.printTimeHrs || 0;
-    return order.items.reduce((sum, item) => {
-      if (item.isTip) return sum;
+  // The separate prints an order needs, in hours (customer or stock)
+  const getOrderPrintJobs = (order) => {
+    if (order._type === "stock") {
+      const count = order.items?.length || 1;
+      const total = order.printTimeHrs || 0;
+      return total ? Array(count).fill(total / count) : [];
+    }
+    return order.items.flatMap(item => {
+      if (item.isTip) return [];
       const prod = products.find(p => p.id === item.id);
       const hrs = prod ? parseTimeToHrs(prod.printTime) : 0;
-      return sum + hrs * (item.qty || 1);
-    }, 0);
+      return hrs ? Array(item.qty || 1).fill(hrs) : [];
+    });
   };
 
-  // Calculate cumulative hours ahead for each active order
+  // Estimated finish for each active order, across one or two printers
   const queueEstimates = useMemo(() => {
-    const estimates = {};
-    let cumHrs = 0;
+    const queue = [];
+    const printed = {};
     for (const order of sorted) {
       if (isDone(order)) break;
-      if (order._type === "customer" && order.status.produced) {
-        estimates[order.id] = { hrsAhead: 0, hrsThis: 0, estDate: null, produced: true };
-        continue;
-      }
-      const orderHrs = getOrderPrintHrs(order);
-      estimates[order.id] = {
-        hrsAhead: cumHrs,
-        hrsThis: orderHrs,
-        estDate: hrsPerDay > 0 ? (() => {
-          const totalHrs = cumHrs + orderHrs;
-          const calendarHrs = (totalHrs / hrsPerDay) * 24;
-          const d = new Date();
-          d.setTime(d.getTime() + calendarHrs * 60 * 60 * 1000);
-          return d;
-        })() : null,
-        produced: false,
-      };
-      cumHrs += orderHrs;
+      if (order._type === "customer" && order.status.produced) printed[order.id] = { hrsAhead: 0, hrsThis: 0, estDate: null, produced: true };
+      else queue.push({ id: order.id, jobs: getOrderPrintJobs(order) });
     }
-    return estimates;
-  }, [sorted, products, hrsPerDay]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { ...scheduleQueue(queue, { printers, hrsPerDay }), ...printed };
+  }, [sorted, products, hrsPerDay, printers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reorder helpers
   const moveOrder = async (orderId, direction) => {
@@ -3737,6 +3728,12 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
     const v = Math.max(1, Math.min(24, val));
     setHrsPerDay(v);
     await storageSet("order-queue-hrsperday", String(v));
+  };
+
+  const updatePrinters = async (n) => {
+    setPrinters(n);
+    try { await storageSet("order-queue-printers", String(n)); }
+    catch (e) { console.error("Save printer count failed:", e); alert("Couldn't save the printer setting. It will reset when you refresh."); }
   };
 
   const stats = useMemo(() => {
@@ -4356,13 +4353,18 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
       })()}
 
       {/* Print capacity setting */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16, padding: "10px 16px", borderRadius: 12, background: "rgba(255,255,255,0.02)", border: `1px solid ${S.border}` }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 16, padding: "10px 16px", borderRadius: 12, background: "rgba(255,255,255,0.02)", border: `1px solid ${S.border}` }}>
         <span style={{ fontSize: 12, color: S.muted, fontFamily: S.fontHead, fontWeight: 600 }}>⏱️ Print capacity</span>
+        <div role="group" aria-label="Printers in use" style={{ display: "flex", gap: 4, marginRight: 6 }}>
+          {[1, 2].map(n => (
+            <button key={n} onClick={() => updatePrinters(n)} aria-pressed={printers === n} style={{ padding: "5px 12px", borderRadius: 7, border: `1px solid ${printers === n ? S.teal : S.border}`, background: printers === n ? "rgba(0,201,167,0.15)" : "transparent", color: printers === n ? S.teal : S.muted, fontSize: 12, fontWeight: 700, fontFamily: S.fontHead, cursor: "pointer" }}>{n} printer{n > 1 ? "s" : ""}</button>
+          ))}
+        </div>
         <button onClick={() => updateHrsPerDay(hrsPerDay - 1)} style={{ width: 28, height: 28, borderRadius: 7, border: `1px solid ${S.border}`, background: "transparent", color: S.muted, fontSize: 15, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>−</button>
         <span style={{ fontSize: 16, fontWeight: 800, color: S.teal, fontFamily: S.fontMono, minWidth: 28, textAlign: "center" }}>{hrsPerDay}</span>
         <button onClick={() => updateHrsPerDay(hrsPerDay + 1)} style={{ width: 28, height: 28, borderRadius: 7, border: `1px solid ${S.border}`, background: "transparent", color: S.muted, fontSize: 15, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>+</button>
-        <span style={{ fontSize: 12, color: S.dimmer }}>hrs/day</span>
-        <span style={{ fontSize: 11, color: S.dimmer, marginLeft: "auto" }}>Printing hrs/day — set 24 for 24/7</span>
+        <span style={{ fontSize: 12, color: S.dimmer }}>{printers > 1 ? "hrs/day each" : "hrs/day"}</span>
+        <span style={{ fontSize: 11, color: S.dimmer, marginLeft: "auto" }}>{printers * hrsPerDay} printing hours a day · 24 = round the clock</span>
       </div>
 
       {/* Batch print & test buttons */}
