@@ -1,11 +1,43 @@
 {
   "functions": {
-    "api/send-email.js": { "maxDuration": 60 }
+    "api/send-email.js": {
+      "maxDuration": 60
+    }
   },
   "redirects": [
     {
       "source": "/xmas",
       "destination": "/?utm_source=facebook&utm_campaign=xmas26_fb&utm_content=post",
+      "permanent": false
+    },
+    {
+      "source": "/elijah",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=hello",
+      "permanent": false
+    },
+    {
+      "source": "/naughty-or-nice",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=naughty_or_nice",
+      "permanent": false
+    },
+    {
+      "source": "/grinch",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=giveaway",
+      "permanent": false
+    },
+    {
+      "source": "/clickers",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=name_clicker",
+      "permanent": false
+    },
+    {
+      "source": "/santa",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=santa_sacks",
+      "permanent": false
+    },
+    {
+      "source": "/houses",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=houses",
       "permanent": false
     }
   ]
