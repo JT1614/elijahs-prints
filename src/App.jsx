@@ -3993,8 +3993,7 @@ function OrderBook({ orders, onUpdateOrder, products, onEditProduct, categoryMet
       <span class="tagline">I got <b>BANNED</b> from selling 3D prints at school — so I built this website instead.</span>
       <span class="url">etprintworld.com</span>
     </div>` : `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:4mm;">
-    <div class="elijah-no-photo">⬡</div>
-    <div style="font-family:'Space Grotesk',sans-serif;font-size:10pt;font-weight:800;color:#fff;margin-bottom:1mm;">Elijah's Print World</div>
+    <img src="${window.location.origin}/brand/et-logo-lockup-white.svg" alt="Elijah's 3D Print World" style="height:9mm;width:auto;display:block;margin-bottom:2mm;" />
     <div class="tagline" style="max-width:70mm;margin-bottom:2mm;text-align:center;color:#ffffff;">I got <b>BANNED</b> from selling 3D prints at school — so I built this website instead.</div>
     <div style="font-size:6.5pt;color:#00c9a7;font-weight:600;background:rgba(255,255,255,0.92);padding:0.3mm 2mm;border-radius:1mm;display:inline-block;">etprintworld.com</div>
     </div>`}
@@ -10419,6 +10418,7 @@ const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVe
           .ep-relight-btn { font-size: 10px !important; padding: 2px !important; min-height: 0 !important; }
           .ep-nav-request { display: none !important; }
           .ep-nav { padding: 0 12px !important; }
+          .ep-nav-logo { height: 28px !important; }
           .ep-section-pad { padding-left: 12px !important; padding-right: 12px !important; }
           .ep-cta-box { padding: 28px 20px !important; }
           .ep-checkout-page { padding: 24px 12px 60px !important; }
@@ -10440,8 +10440,8 @@ const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVe
       <nav className="ep-nav" style={{ position: "sticky", top: 0, zIndex: 100, background: "rgba(14,14,31,0.85)", backdropFilter: "blur(20px)", borderBottom: `1px solid rgba(255,255,255,0.05)`, padding: "0 24px" }}>
         <div style={{ maxWidth: 1200, margin: "0 auto", height: 64, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div onClick={async () => { setPage("shop"); if (USE_FIREBASE && adminLoggedIn) await firebaseSignOut(); setAdminLoggedIn(false); }} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-            <div style={{ width: 36, height: 36, borderRadius: 10, background: `linear-gradient(135deg, ${S.teal}, ${S.purple})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>⬡</div>
-            <span style={{ fontSize: 20, fontWeight: 800, fontFamily: S.fontHead }}><span style={{ color: S.teal }}>Elijah's</span> 3D Print World</span>
+            {/* Logo chosen by Elijah, Dec 2026. Text is drawn as outlines, so no font to load. */}
+            <img className="ep-nav-logo" src="/brand/et-logo-lockup-white.svg" alt="Elijah's 3D Print World" width={214} height={35} style={{ display: "block", height: 35, width: "auto" }} />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {page !== "admin" && (<>
