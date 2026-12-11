@@ -39,6 +39,11 @@
       "source": "/houses",
       "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=xmas26_fbpage&utm_content=houses",
       "permanent": false
+    },
+    {
+      "source": "/fb/:slug",
+      "destination": "/?utm_source=facebook&utm_medium=social&utm_campaign=fbpage&utm_content=:slug",
+      "permanent": false
     }
   ]
 }
