@@ -10441,7 +10441,7 @@ const handleSaveCategoryMeta = async (meta) => { setCategoryMeta(meta); setCatVe
         <div style={{ maxWidth: 1200, margin: "0 auto", height: 64, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div onClick={async () => { setPage("shop"); if (USE_FIREBASE && adminLoggedIn) await firebaseSignOut(); setAdminLoggedIn(false); }} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
             {/* Logo chosen by Elijah, Dec 2026. Text is drawn as outlines, so no font to load. */}
-            <img className="ep-nav-logo" src="/brand/et-logo-lockup-white.svg" alt="Elijah's 3D Print World" width={306} height={35} style={{ display: "block", height: 35, width: "auto" }} />
+            <img className="ep-nav-logo" src="/brand/et-logo-lockup-white.svg" alt="Elijah's 3D Print World" width={259} height={35} style={{ display: "block", height: 35, width: "auto" }} />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             {page !== "admin" && (<>
