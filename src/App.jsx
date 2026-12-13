@@ -511,7 +511,7 @@ function getBatchHrsPerItem(singleHrs, plateCap) {
 }
 const SHIPPING_OPTIONS = [
   { id: "collection-school", name: "School drop-off", description: "Elijah hands it over at school — free!", price: 0, icon: "🎒" },
-  { id: "collection-local", name: "Free local delivery", description: "Gwernaffield & Pantymwyn only · we'll drop it off", price: 0, icon: "🏘️" },
+  { id: "collection-local", name: "Free local delivery", description: "Gwernaffield & Pantymwyn (CH7 5) only · we'll drop it off", price: 0, icon: "🏘️" },
   { id: "standard", name: "Royal Mail Tracked 48", description: "2–3 working days · tracked delivery", price: 3.49, icon: "📦" },
 ];
 const FREE_SHIPPING_THRESHOLD = 30;
@@ -9068,12 +9068,13 @@ function CheckoutPage({ cart, shipping, setShipping, onBack, onOrderPlaced, onAd
     const e = {};
     if (s >= 1 && !shipping) e.shipping = "Required";
     if (s >= 2) {
-      if (!form.name.trim()) e.name = "Required";
-      if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) e.email = "Valid email required";
+      // These strings are shown to the customer above the Continue button.
+      if (!form.name.trim()) e.name = "Please add your name";
+      if (!form.email.trim() || !/\S+@\S+\.\S+/.test(form.email)) e.email = "Please add a valid email address";
       if (needsAddress(shipping)) {
-        if (!form.address1.trim()) e.address1 = "Required";
-        if (!form.city.trim()) e.city = "Required";
-        if (!form.postcode.trim()) e.postcode = "Required";
+        if (!form.address1.trim()) e.address1 = "Please add the first line of your address";
+        if (!form.city.trim()) e.city = "Please add your town";
+        if (!form.postcode.trim()) e.postcode = "Please add your postcode";
         // Free local delivery only valid for Gwernaffield + Pantymwyn (CH7 5 prefix)
         if (shipping?.id === "collection-local" && form.postcode.trim() && !isLocalPostcode(form.postcode)) {
           e.postcode = "Free local delivery is for Gwernaffield & Pantymwyn (CH7 5 postcodes) only — please choose Royal Mail instead";
@@ -9243,7 +9244,7 @@ function CheckoutPage({ cart, shipping, setShipping, onBack, onOrderPlaced, onAd
             <h3 style={{ fontSize: 18, fontWeight: 700, fontFamily: S.fontHead, color: S.text, marginBottom: 16 }}>How do you want your prints?</h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {SHIPPING_OPTIONS.map(opt => { const isFree = opt.price === 0 || (qualifiesFree && opt.price > 0); const sel = shipping?.id === opt.id; return (
-                <button key={opt.id} onClick={() => setShipping(opt)} style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 16px", borderRadius: 12, cursor: "pointer", textAlign: "left", border: sel ? `1.5px solid ${S.teal}` : `1px solid ${S.border}`, background: sel ? "rgba(0,201,167,0.06)" : S.card }}>
+                <button key={opt.id} onClick={() => { setShipping(opt); setErrors({}); }}style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 16px", borderRadius: 12, cursor: "pointer", textAlign: "left", border: sel ? `1.5px solid ${S.teal}` : `1px solid ${S.border}`, background: sel ? "rgba(0,201,167,0.06)" : S.card }}>
                   <span style={{ fontSize: 22 }}>{opt.icon}</span>
                   <div style={{ flex: 1 }}><div style={{ fontSize: 14, fontWeight: 700, color: sel ? S.teal : S.text, fontFamily: S.fontHead }}>{opt.name}</div><div style={{ fontSize: 12, color: S.muted, marginTop: 2 }}>{opt.description}</div></div>
                   <span style={{ fontSize: 14, fontWeight: 800, color: isFree ? S.teal : S.text, fontFamily: S.fontMono }}>{isFree ? "FREE" : `£${opt.price.toFixed(2)}`}</span>
@@ -9275,6 +9276,15 @@ function CheckoutPage({ cart, shipping, setShipping, onBack, onOrderPlaced, onAd
               </>)}
             </div>
             {crossSellSection}
+            {/* Why the button did nothing. Sits right above it: the red field can be off screen. */}
+            {Object.keys(errors).length > 0 && (
+              <div role="alert" style={{ marginTop: 20, padding: "12px 14px", borderRadius: 12, border: "1.5px solid #ff6b6b", background: "rgba(255,107,107,0.08)", color: S.text, fontSize: 13, lineHeight: 1.5, fontFamily: S.font }}>
+                {Object.entries(errors).map(([field, message]) => <div key={field}>{message}</div>)}
+                {shipping?.id === "collection-local" && errors.postcode && form.postcode.trim() && (
+                  <button onClick={() => { setShipping(SHIPPING_OPTIONS.find(o => o.id === "standard")); setErrors(({ postcode, ...rest }) => rest); }} style={{ marginTop: 10, width: "100%", padding: "12px 0", borderRadius: 10, border: `1px solid ${S.teal}`, background: "rgba(0,201,167,0.1)", color: S.teal, fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: S.fontHead }}>Use Royal Mail instead ({qualifiesFree ? "free" : `£${SHIPPING_OPTIONS.find(o => o.id === "standard").price.toFixed(2)}`})</button>
+                )}
+              </div>
+            )}
             <button onClick={nextStep} style={{ marginTop: 20, width: "100%", padding: "14px 0", borderRadius: 12, border: "none", background: `linear-gradient(135deg, ${S.teal}, #00a88a)`, color: "#1a1a2e", fontSize: 15, fontWeight: 800, cursor: "pointer", fontFamily: S.fontHead, textTransform: "uppercase" }}>Continue to Payment →</button>
           </div>)}
           {step === 3 && (<div style={secBox}>
